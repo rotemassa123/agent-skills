@@ -23,9 +23,10 @@ Reviewing or recommending a change does not authorize applying or dismissing it.
 - Use the installed `adelante-agent-studio-analyst` skill for the Agent Studio MCP
   tools and for how to read conversations, prompts and knowledge. Discover the
   live tool list first. This skill uses `getConversationAnalytics`,
-  `listHandovers`, `getConversation`, `getOperatorThread`, `getAgentPrompt`,
-  `listAgentKnowledgeBases`, `listDocuments`, `listSnippets`, `getTool`, `listFeedbackIssues`, `submitFeedback`,
-  `approveFeedbackFix` and `dismissFeedbackIssue`. If one is missing or returns
+  `listConversationAnalyticsDrilldown`, `listHandovers`, `getConversation`,
+  `getOperatorThread`, `getAgentPrompt`, `listAgentKnowledgeBases`,
+  `listDocuments`, `listSnippets`, `getTool`, `listFeedbackIssues`,
+  `submitFeedback`, `approveFeedbackFix` and `dismissFeedbackIssue`. If one is missing or returns
   403, say which one and run the rest read-only. Use only the scoped connection
   you were given.
 - Write to the team in their language, in the chat where this routine runs.
@@ -38,7 +39,7 @@ Reviewing or recommending a change does not authorize applying or dismissing it.
 
 ### 1. Measure
 
-1. The review week is the 7 complete days that end 2 business days before the
+1. The review week is the 7 complete days that end 3 calendar days before the
    run, so the team has had time to answer the last handovers. Without the lag
    the newest handovers have no human reply yet and cannot be classified (in a
    test run, all 50 handovers from the last day had none). Call
@@ -76,10 +77,26 @@ uses the `listHandovers` set, never the analytics count.
 
 ### 3. Read every handover
 
-Read every handover, but not every transcript. `getConversation` returns 30 to
-600 KB per conversation (knowledge chunks included), so opening all of them for a
-week of several hundred handovers costs millions of tokens. Classify from the
-cheap sources first and open the transcript only when they do not settle it.
+Read every handover, but not every transcript. A full transcript with its
+knowledge chunks is 30 to 600 KB, so opening all of them for a week of several
+hundred handovers costs millions of tokens. Classify from the cheap sources first
+and open the transcript only when they do not settle it, or to confirm a finding.
+
+- **Themes.** The handover tool records a `theme` for each handover.
+  `getConversationAnalytics` returns `handoverThemes` with a count per theme, and
+  `listConversationAnalyticsDrilldown` with `kind: handover_theme` returns the
+  conversations behind one theme. Use themes to group handovers before reading
+  them. A theme is a starting group, not a finding: one theme can hold several
+  different fixes, and a finding still needs one issue and one change (step 5).
+  Themes are new; when an agent has none for the week, group from the handover
+  reasons instead. The handover set and its count always come from
+  `listHandovers`, never from theme counts (the drilldown is dated by conversation
+  start and capped at 200 rows).
+- **Transcripts.** Call `getConversation` with `includeKbChunks: false`. It keeps
+  the chunk IDs and drops their text. Fetch a chunk's text with `listSnippets`
+  only when the finding depends on what the bot was shown.
+- **Operator thread.** Call `getOperatorThread` with `since` set to the
+  handover's `handoverAt`, so it returns only what happened after the handover.
 
 1. Open the transcript (`getConversation`) when `handoverCompleted` is false or
    `handoverCount` is above 1. A conversation with no completed handover call was
@@ -93,13 +110,12 @@ cheap sources first and open the transcript only when they do not settle it.
    or story is a bot error too.
 3. For every remaining handover read both sides. Start with the handover row
    (the bot's reason and the tools it called before the handover) and
-   `getOperatorThread` for what the human did next. Open `getConversation` as
-   well when those do not show what the customer asked or why the bot
-   transferred: the reason is empty, "other" or vague, a tool result matters to
-   the classification, or the human answer suggests the bot had the answer.
-   In the operator thread, use only human messages sent after the handover time;
-   older messages in the thread and automated or marketing sends are not what
-   the human did next. When the human side is
+   `getOperatorThread` (with `since`) for what the human did next. Open
+   `getConversation` as well when those do not show what the customer asked or
+   why the bot transferred: the reason is empty, "other" or vague, a tool result
+   matters to the classification, or the human answer suggests the bot had the
+   answer. In the operator thread only human messages count as what the human
+   did; bot replies and automated or marketing sends after the handover do not. When the human side is
    unavailable, count it as "no human reply available" and keep it out of the
    conclusions.
 4. Keep a list of the conversations you could not read or classify. They stay in
@@ -107,7 +123,8 @@ cheap sources first and open the transcript only when they do not settle it.
 
 ### 4. Classify each handover on two axes
 
-**Why the bot handed over.** Decide from the transcript. `handoverReasonType` is the
+**Why the bot handed over.** Decide from the handover row, the operator thread
+and, when you opened it, the transcript. `handoverReasonType` is the
 bot's own label and only a hint: "other" and missing labels are common.
 
 - **Rule**: the prompt or knowledge tells the bot to transfer this case. Quote the rule.
@@ -117,7 +134,8 @@ bot's own label and only a hint: "other" and missing labels are common.
 - **Missing tool**: the request needs an action or data the bot has no tool for.
   This includes a transfer rule that exists only because the bot has no tool for
   the step (changing a courier delivery, cancelling an order): classify it here,
-  not as Rule, so the gap is counted.
+  not as Rule, so the gap is counted. Quote the rule and name the action the bot
+  could not take.
 - **Tool failure**: a tool errored, or returned wrong or contradictory data. A
   lookup that correctly returned "not found" (no order for that phone number) is
   a valid answer, not a failure, even when `listHandovers` marks the call failed.
